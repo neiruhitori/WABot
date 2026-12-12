@@ -1,18 +1,33 @@
 # WA Bot Belajar
 
-Bot WhatsApp sederhana berbasis Node.js untuk pembelajaran.
+Bot WhatsApp berbasis Node.js untuk pembelian produk, konfirmasi pembayaran, dan pencarian profil pengguna Roblox.
 
-## Instalasi melalui GitHub
+## Teknologi
 
-Pastikan Git dan Node.js sudah terpasang. Jalankan perintah berikut di terminal atau PowerShell:
+- Node.js 18 atau lebih baru
+- `whatsapp-web.js` untuk WhatsApp Web
+- Puppeteer dan Chromium untuk pencarian profil Roblox
+- `qrcode` dan `qrcode-terminal` untuk QR login WhatsApp
+
+## Instalasi dari GitHub
+
+### Prasyarat
+
+Pastikan perangkat sudah memiliki:
+
+- Git
+- Node.js 18 atau lebih baru
+- WhatsApp yang akan dijadikan akun bot
+- Akun Roblox
+- Koneksi internet
+
+### Clone dan instal dependency
 
 ```powershell
 git clone <URL_REPOSITORY_GITHUB>
 cd <NAMA_FOLDER_REPOSITORY>
 npm install
 ```
-
-Ganti `<URL_REPOSITORY_GITHUB>` dengan URL repository dan `<NAMA_FOLDER_REPOSITORY>` dengan nama folder hasil clone.
 
 Contoh:
 
@@ -22,39 +37,27 @@ cd wabot
 npm install
 ```
 
-File dan folder berikut tidak ikut tersimpan ke Git karena bersifat lokal atau sensitif:
+`npm install` memasang dependency Node.js dari `package.json` ke folder `node_modules/`.
 
-- `node_modules/`
-- `.wwebjs_auth/` - sesi login WhatsApp
-- `.wwebjs_cache/` - cache WhatsApp Web
-- `whatsapp-qr.png` - QR yang dibuat saat bot dijalankan
-- `data/catalog.json` - data menu, layanan, dan produk
-- `.env` - konfigurasi rahasia
+Puppeteer juga memasang Chromium yang dipakai untuk pencarian profil Roblox. Dependency dan Chromium tidak perlu ditambahkan secara manual ke kode proyek.
 
-`npm install` hanya memasang dependency Node.js ke folder `node_modules`.
-Folder `.wwebjs_auth` dan `.wwebjs_cache` **tidak dibuat oleh `npm install`**.
-Folder-folder tersebut dibuat otomatis oleh `whatsapp-web.js` pada saat menjalankan bot:
+## File dan folder lokal
 
-```powershell
-npm start
-```
+Folder atau file berikut tidak diisi ulang dari Git atau sengaja tidak disimpan ke Git:
 
-Proses startup akan:
+| Berkas/folder | Keterangan |
+|---|---|
+| `node_modules/` | Dependency hasil `npm install` |
+| `.wwebjs_auth/` | Sesi login WhatsApp |
+| `.wwebjs_cache/` | Cache WhatsApp Web |
+| `.roblox_chromium/` | Profil Chromium dan sesi akun Roblox |
+| `whatsapp-qr.png` | Gambar QR login WhatsApp |
+| `data/catalog.json` | Data menu, layanan, dan produk |
+| `qris.jpeg` | Gambar QRIS pembayaran |
 
-1. Membuat `.wwebjs_auth` untuk menyimpan sesi login WhatsApp.
-2. Membuat `.wwebjs_cache` untuk menyimpan cache WhatsApp Web.
-3. Membuat atau memperbarui `whatsapp-qr.png`.
-4. Menampilkan QR Code pada terminal dan menyimpannya sebagai gambar.
+Sesi WhatsApp dan Roblox harus dibuat ulang pada komputer tempat bot dijalankan.
 
-Karena folder `.wwebjs_auth` tidak ikut clone, pengguna yang baru meng-clone proyek perlu memindai QR sekali.
-
-## Persyaratan
-
-- Node.js 18 atau lebih baru
-- Google Chrome atau Chromium
-- WhatsApp yang akan dijadikan bot sudah terpasang di telepon
-
-## Persiapan sebelum menjalankan
+## Konfigurasi
 
 1. Masuk ke folder proyek:
 
@@ -62,7 +65,7 @@ Karena folder `.wwebjs_auth` tidak ikut clone, pengguna yang baru meng-clone pro
    cd <NAMA_FOLDER_REPOSITORY>
    ```
 
-2. Tambahkan atau ubah nomor admin di `src/admins.js`:
+2. Tambahkan nomor admin ke `src/admins.js`:
 
    ```js
    module.exports = {
@@ -76,84 +79,102 @@ Karena folder `.wwebjs_auth` tidak ikut clone, pengguna yang baru meng-clone pro
 
    Gunakan format nomor Indonesia dengan awalan `62`, tanpa `+`, spasi, atau tanda hubung.
 
-3. Jika belum memiliki QRIS, tambahkan file:
+3. Letakkan QRIS sebagai `qris.jpeg` pada folder utama proyek, sejajar dengan `package.json`.
 
-   ```text
-   qris.jpeg
+## Menjalankan bot
+
+```powershell
+npm start
+```
+
+Saat pertama kali dijalankan:
+
+1. Terminal menampilkan status koneksi bot.
+2. Bot membuat `whatsapp-qr.png`.
+3. Buka gambar QR tersebut.
+4. Pada WhatsApp, buka **Perangkat tertaut > Tautkan perangkat**.
+5. Pindai QR sampai bot aktif.
+
+Sesi WhatsApp tersimpan di `.wwebjs_auth/`, jadi pemindaian QR biasanya hanya diperlukan sekali.
+
+## Membuka Chromium dan switch akun Roblox
+
+Chromium Roblox tidak perlu dibuka melalui perintah di WhatsApp. Saat ini Chromium dibuka otomatis hanya pada tahap setelah pelanggan memasukkan display name.
+
+Untuk membuka Chromium secara manual guna login atau switch akun:
+
+1. Hentikan bot dengan `Ctrl+C`.
+2. Jalankan perintah berikut pada terminal proyek:
+
+   ```powershell
+   npm run roblox-login
    ```
 
-   letakkan di folder utama proyek, sejajar dengan `package.json`.
+3. Chromium terbuka pada halaman login Roblox.
+4. Login dengan akun yang diinginkan, atau logout dari akun lama lalu login ke akun baru.
+5. Tutup jendela Chromium setelah selesai.
+6. Jalankan bot kembali:
 
-## Jalankan
+   ```powershell
+   npm start
+   ```
 
-```powershell
-npm start
-```
+Perintah manual ini menggunakan profil yang sama dengan pencarian otomatis melalui folder `.roblox_chromium/`. Akun Roblox yang sudah login akan tersimpan sehingga tidak perlu login berulang.
 
-`npm install` cukup dijalankan sekali saat pertama kali clone atau setelah dependency berubah.
+Jangan menjalankan `npm run roblox-login` saat bot sedang aktif karena Chromium memakai profil yang sama. Jangan menghapus `.roblox_chromium/` kecuali ingin menghapus seluruh sesi login Roblox yang tersimpan.
 
-Buka file `whatsapp-qr.png` yang dibuat di folder proyek, lalu pindai menggunakan:
+## Alur profil Roblox
 
-**WhatsApp > Perangkat tertaut > Tautkan perangkat**
-
-Sesi akan disimpan secara lokal agar tidak perlu pemindaian QR setiap kali bot dijalankan.
-
-Pada pemakaian berikutnya, cukup jalankan:
-
-```powershell
-npm start
-```
-
-## Konfirmasi pesanan dan profil Roblox
-
-Saat pelanggan memasukkan display name, bot membuka Chromium dengan sesi login Roblox tersimpan di folder `.roblox_chromium`. Login pertama kali dilakukan secara manual pada jendela Chromium yang terbuka. Sesi login tersebut disimpan untuk pencarian username berikutnya.
-
-Bot mencari username secara otomatis dan menampilkan link profil:
+Setelah pelanggan memasukkan:
 
 ```text
-https://www.roblox.com/users/<ID>/profile
+Username
+Display name
 ```
 
-Jika akun Roblox tidak ditemukan atau Chrome tidak dapat digunakan, konfirmasi tetap dikirim dengan keterangan bahwa profil tidak ditemukan.
+bot akan:
 
-Pada saat konfirmasi:
+1. Membuka atau menggunakan Chromium profil `.roblox_chromium/`.
+2. Membuka halaman login Roblox jika akun belum login.
+3. Mencari username yang dimasukkan.
+4. Mencocokkan username secara persis, termasuk huruf dan angka.
+5. Membuka halaman profil yang cocok.
+6. Memverifikasi nama akun pada profil.
+7. Menambahkan link profil pada konfirmasi pesanan.
 
-- QRIS dikirim otomatis setelah pesan konfirmasi.
-- Pelanggan dapat balas `2` untuk membatalkan pesanan.
-- Upload gambar oleh pembeli dalam waktu 5 menit otomatis mengubah status pesanan menjadi pembayaran diterima.
-- Jika tidak ada konfirmasi dalam 5 menit, pesanan dibatalkan otomatis dan pelanggan diminta memulai lagi dengan `/menu`.
+Jika username tidak ditemukan atau nama profil tidak cocok, konfirmasi tetap dikirim dengan keterangan:
 
-QR baru hanya dibuat lagi jika sesi `.wwebjs_auth` dihapus atau WhatsApp melakukan logout/perangkat tertaut.
-
-Untuk memulai sesi baru, berhentikan bot dengan `Ctrl+C`, lalu hapus `.wwebjs_auth`:
-
-```powershell
-Remove-Item -Recurse -Force .wwebjs_auth
-npm start
+```text
+Profil : Tidak ditemukan (...)
 ```
 
-Hapus `.wwebjs_cache` juga jika cache WhatsApp Web rusak atau startup mengalami masalah:
+Username mirip tidak dianggap sebagai pencocokan yang benar. Contohnya, input `Danielle_0021` tidak akan mengambil profil `Danielle_002143`.
 
-```powershell
-Remove-Item -Recurse -Force .wwebjs_cache
-npm start
-```
+## Alur konfirmasi pesanan
 
-Hanya hapus `.wwebjs_auth` jika Anda memang ingin logout dan memindai QR baru. Menghapus `.wwebjs_cache` aman dan biasanya tidak memerlukan pemindaian QR ulang.
+Setelah display name:
 
-## Perintah
+1. Bot mengirim konfirmasi pesanan beserta profil dan harga.
+2. Bot mengirim gambar `qris.jpeg` secara otomatis.
+3. Pelanggan dapat membalas `2` untuk membatalkan pesanan.
+4. Pelanggan dapat mengunggah bukti pembayaran berupa gambar.
+5. Gambar yang diunggah pembeli mengubah status menjadi pembayaran diterima.
+6. Pesanan dibatalkan otomatis jika tidak ada konfirmasi dalam 5 menit.
 
-### Pelanggan
+Gambar QRIS milik bot tidak dihitung sebagai bukti pembayaran. Teks biasa tidak menghasilkan respons berulang dan tidak mengonfirmasi pembayaran.
 
-- `/menu` atau `menu` - membuka pilihan layanan
+Setelah dibatalkan atau pembayaran diterima, pelanggan dapat memulai pesanan baru dengan `/menu`.
+
+## Perintah pelanggan
+
+- `/menu` atau `menu` - membuka menu pembelian
 - `/batal` - membatalkan proses pengisian pesanan
+- `2` - membatalkan pesanan saat sedang menunggu pembayaran
 - `/pesan-baru` - memulai kembali pemesanan
 
-### Admin
+## Perintah admin
 
-Nomor admin diatur hanya di `src/admins.js`. Tambahkan nomor dalam format 62.
-
-Perintah admin:
+Nomor admin diatur di `src/admins.js`.
 
 - `/admin`
 - `/menu-list`
@@ -169,12 +190,34 @@ Perintah admin:
 - `/produk-ubah|ID produk|Nama baru|Harga baru`
 - `/produk-hapus|ID produk`
 - `/menu-reset|YA`
-- `/layanan-reset|YA`
 - `/layanan-reset|YA|ID menu`
-- `/produk-reset|YA`
 - `/produk-reset|YA|ID layanan`
 - `/data-reset|YA`
 
+## Reset sesi dan cache
+
+Reset sesi WhatsApp:
+
+```powershell
+Remove-Item -Recurse -Force .wwebjs_auth
+npm start
+```
+
+Reset cache WhatsApp:
+
+```powershell
+Remove-Item -Recurse -Force .wwebjs_cache
+npm start
+```
+
+Switch atau reset login Roblox:
+
+```powershell
+npm run roblox-login
+```
+
+Jangan hapus `.roblox_chromium/` jika hanya ingin mengganti akun. Gunakan logout/login manual di jendela Chromium.
+
 ## Catatan
 
-Proyek ini menggunakan automasi WhatsApp Web dan tidak didukung secara resmi untuk integrasi bot. Gunakan nomor percobaan, hormati batasan WhatsApp, dan jangan mengirim pesan massal.
+Bot menggunakan WhatsApp Web dan tidak didukung secara resmi sebagai WhatsApp Bot API. Gunakan dengan nomor percobaan, patuhi batasan WhatsApp dan Roblox, serta jangan mengirim pesan massal.
