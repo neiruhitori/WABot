@@ -2,24 +2,125 @@
 
 Bot WhatsApp sederhana berbasis Node.js untuk pembelajaran.
 
+## Instalasi melalui GitHub
+
+Pastikan Git dan Node.js sudah terpasang. Jalankan perintah berikut di terminal atau PowerShell:
+
+```powershell
+git clone <URL_REPOSITORY_GITHUB>
+cd <NAMA_FOLDER_REPOSITORY>
+npm install
+```
+
+Ganti `<URL_REPOSITORY_GITHUB>` dengan URL repository dan `<NAMA_FOLDER_REPOSITORY>` dengan nama folder hasil clone.
+
+Contoh:
+
+```powershell
+git clone https://github.com/username/wabot.git
+cd wabot
+npm install
+```
+
+File dan folder berikut tidak ikut tersimpan ke Git karena bersifat lokal atau sensitif:
+
+- `node_modules/`
+- `.wwebjs_auth/` - sesi login WhatsApp
+- `.wwebjs_cache/` - cache WhatsApp Web
+- `whatsapp-qr.png` - QR yang dibuat saat bot dijalankan
+- `data/catalog.json` - data menu, layanan, dan produk
+- `.env` - konfigurasi rahasia
+
+`npm install` hanya memasang dependency Node.js ke folder `node_modules`.
+Folder `.wwebjs_auth` dan `.wwebjs_cache` **tidak dibuat oleh `npm install`**.
+Folder-folder tersebut dibuat otomatis oleh `whatsapp-web.js` pada saat menjalankan bot:
+
+```powershell
+npm start
+```
+
+Proses startup akan:
+
+1. Membuat `.wwebjs_auth` untuk menyimpan sesi login WhatsApp.
+2. Membuat `.wwebjs_cache` untuk menyimpan cache WhatsApp Web.
+3. Membuat atau memperbarui `whatsapp-qr.png`.
+4. Menampilkan QR Code pada terminal dan menyimpannya sebagai gambar.
+
+Karena folder `.wwebjs_auth` tidak ikut clone, pengguna yang baru meng-clone proyek perlu memindai QR sekali.
+
 ## Persyaratan
 
 - Node.js 18 atau lebih baru
 - Google Chrome atau Chromium
 - WhatsApp yang akan dijadikan bot sudah terpasang di telepon
 
+## Persiapan sebelum menjalankan
+
+1. Masuk ke folder proyek:
+
+   ```powershell
+   cd <NAMA_FOLDER_REPOSITORY>
+   ```
+
+2. Tambahkan atau ubah nomor admin di `src/admins.js`:
+
+   ```js
+   module.exports = {
+     phones: [
+       "6289602603124",
+       "628123456789",
+     ],
+     lidAliases: [],
+   };
+   ```
+
+   Gunakan format nomor Indonesia dengan awalan `62`, tanpa `+`, spasi, atau tanda hubung.
+
+3. Jika belum memiliki QRIS, tambahkan file:
+
+   ```text
+   qris.jpeg
+   ```
+
+   letakkan di folder utama proyek, sejajar dengan `package.json`.
+
 ## Jalankan
 
 ```powershell
-npm install
 npm start
 ```
+
+`npm install` cukup dijalankan sekali saat pertama kali clone atau setelah dependency berubah.
 
 Buka file `whatsapp-qr.png` yang dibuat di folder proyek, lalu pindai menggunakan:
 
 **WhatsApp > Perangkat tertaut > Tautkan perangkat**
 
 Sesi akan disimpan secara lokal agar tidak perlu pemindaian QR setiap kali bot dijalankan.
+
+Pada pemakaian berikutnya, cukup jalankan:
+
+```powershell
+npm start
+```
+
+QR baru hanya dibuat lagi jika sesi `.wwebjs_auth` dihapus atau WhatsApp melakukan logout/perangkat tertaut.
+
+Untuk memulai sesi baru, berhentikan bot dengan `Ctrl+C`, lalu hapus `.wwebjs_auth`:
+
+```powershell
+Remove-Item -Recurse -Force .wwebjs_auth
+npm start
+```
+
+Hapus `.wwebjs_cache` juga jika cache WhatsApp Web rusak atau startup mengalami masalah:
+
+```powershell
+Remove-Item -Recurse -Force .wwebjs_cache
+npm start
+```
+
+Hanya hapus `.wwebjs_auth` jika Anda memang ingin logout dan memindai QR baru. Menghapus `.wwebjs_cache` aman dan biasanya tidak memerlukan pemindaian QR ulang.
 
 ## Perintah
 
@@ -37,10 +138,8 @@ Perintah admin:
 
 - `/admin`
 - `/menu-list`
-- `/menu-tambah|Nama|text|Isi teks`
-- `/menu-tambah|Nama|list`
-- `/menu-ubah|ID|Nama|text|Isi teks`
-- `/menu-ubah|ID|Nama|list`
+- `/menu-tambah|Nama`
+- `/menu-ubah|ID|Nama`
 - `/menu-hapus|ID`
 - `/layanan-list`
 - `/layanan-tambah|Nama layanan|ID menu`
@@ -50,6 +149,11 @@ Perintah admin:
 - `/produk-tambah|ID layanan|Nama produk|Harga`
 - `/produk-ubah|ID produk|Nama baru|Harga baru`
 - `/produk-hapus|ID produk`
+- `/menu-reset|YA`
+- `/layanan-reset|YA`
+- `/layanan-reset|YA|ID menu`
+- `/produk-reset|YA`
+- `/produk-reset|YA|ID layanan`
 - `/data-reset|YA`
 
 ## Catatan
