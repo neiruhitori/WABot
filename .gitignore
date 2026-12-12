@@ -1,0 +1,7 @@
+node_modules/
+.wwebjs_auth/
+.wwebjs_cache/
+.env
+npm-debug.log*
+whatsapp-qr.png
+data/catalog.json
