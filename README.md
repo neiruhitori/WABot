@@ -104,6 +104,25 @@ Pada pemakaian berikutnya, cukup jalankan:
 npm start
 ```
 
+## Konfirmasi pesanan dan profil Roblox
+
+Saat pelanggan memasukkan display name, bot membuka Chromium dengan sesi login Roblox tersimpan di folder `.roblox_chromium`. Login pertama kali dilakukan secara manual pada jendela Chromium yang terbuka. Sesi login tersebut disimpan untuk pencarian username berikutnya.
+
+Bot mencari username secara otomatis dan menampilkan link profil:
+
+```text
+https://www.roblox.com/users/<ID>/profile
+```
+
+Jika akun Roblox tidak ditemukan atau Chrome tidak dapat digunakan, konfirmasi tetap dikirim dengan keterangan bahwa profil tidak ditemukan.
+
+Pada saat konfirmasi:
+
+- QRIS dikirim otomatis setelah pesan konfirmasi.
+- Pelanggan dapat balas `2` untuk membatalkan pesanan.
+- Upload gambar oleh pembeli dalam waktu 5 menit otomatis mengubah status pesanan menjadi pembayaran diterima.
+- Jika tidak ada konfirmasi dalam 5 menit, pesanan dibatalkan otomatis dan pelanggan diminta memulai lagi dengan `/menu`.
+
 QR baru hanya dibuat lagi jika sesi `.wwebjs_auth` dihapus atau WhatsApp melakukan logout/perangkat tertaut.
 
 Untuk memulai sesi baru, berhentikan bot dengan `Ctrl+C`, lalu hapus `.wwebjs_auth`:

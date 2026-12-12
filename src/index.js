@@ -11,11 +11,13 @@ const qrcodeImage = require("qrcode");
 const catalogStore = require("./catalogStore");
 const adminNumbers = require("./admins");
 const { handleAdminCommand } = require("./admin");
+const { searchRobloxProfile } = require("./robloxProfile");
 
 const qrImagePath = path.join(__dirname, "..", "whatsapp-qr.png");
 const qrisImagePath = path.join(__dirname, "..", "qris.jpeg");
 const customerStates = new Map();
 const processedMessageIds = new Set();
+const CONFIRMATION_TIMEOUT_MS = 5 * 60 * 1000;
 
 const normalizedAdminIds = new Set(
   adminNumbers.phones.map((number) => {
@@ -89,6 +91,35 @@ function formatPrice(price) {
   }).format(Number(price) || 0);
 }
 
+function clearOrderTimer(state) {
+  if (state?.timeout) {
+    clearTimeout(state.timeout);
+  }
+}
+
+async function cancelOrder(chatId, reason) {
+  const state = customerStates.get(chatId);
+  clearOrderTimer(state);
+  customerStates.delete(chatId);
+  await client.sendMessage(
+    chatId,
+    `${reason}\n\nPesanan dibatalkan.\nSilakan mulai lagi dengan ketik /menu.`
+  );
+}
+
+async function confirmPayment(chatId, state) {
+  clearOrderTimer(state);
+  customerStates.delete(chatId);
+  await client.sendMessage(
+    chatId,
+    "Pembayaran berhasil dikonfirmasi.\n\n" +
+      `Produk: ${state.productName || "-"}\n` +
+      `Harga: ${formatPrice(state.productPrice)}\n` +
+      "Status: Pembayaran diterima\n\n" +
+      "Pesanan sedang diproses. Untuk pesanan baru, ketik /menu."
+  );
+}
+
 function getChatId(message) {
   if (message.fromMe && message.from === message.to && connectedOwnerId) {
     return connectedOwnerId;
@@ -104,6 +135,7 @@ function getChatId(message) {
 async function showMainMenu(message) {
   const data = catalogStore.readData();
   const chatId = getChatId(message);
+  clearOrderTimer(customerStates.get(chatId));
   customerStates.delete(chatId);
 
   if (!data.menuItems.length) {
@@ -236,10 +268,8 @@ async function showProducts(message, serviceId) {
 }
 
 async function handleMessage(message) {
-  if (!message.body) {
-    return;
-  }
-  console.log(`Pesan masuk: ${message.from} | ${message.body}`);
+  const body = typeof message.body === "string" ? message.body : "";
+  console.log(`Pesan masuk: ${message.from} | ${body || "[media]"}`);
 
   const messageId = message.id?._serialized;
   if (messageId) {
@@ -249,7 +279,7 @@ async function handleMessage(message) {
     processedMessageIds.add(messageId);
   }
 
-  const command = message.body.trim();
+  const command = body.trim();
   const normalizedCommand = command.toLowerCase();
   if (message.fromMe && connectedOwnerId && message.from === connectedOwnerId) {
     message.to = connectedOwnerId;
@@ -298,6 +328,29 @@ async function handleMessage(message) {
 
   const state = customerStates.get(senderId);
   console.log(`State pelanggan ${senderId}: ${state?.step || "tidak ada"}`);
+
+  if (state?.step === "awaitingPayment") {
+    if (message.fromMe) {
+      return;
+    }
+    if (normalizedCommand === "2" || normalizedCommand === "/batal") {
+      await cancelOrder(senderId, "Pesanan dibatalkan melalui pilihan pelanggan.");
+      return;
+    }
+    const isBuyerImage =
+      message.type === "image" ||
+      (
+        message.hasMedia &&
+        String(message._data?.mimeType || "").toLowerCase().startsWith("image/")
+      );
+    if (isBuyerImage) {
+      await confirmPayment(senderId, state);
+      return;
+    }
+    // Jangan membalas teks biasa saat menunggu bukti: pesan spam akan
+    // mengganggu alur dan hanya bukti gambar atau pembatalan yang diproses.
+    return;
+  }
 
   if (normalizedCommand === "/menu" || normalizedCommand === "menu") {
     await showMainMenu(message);
@@ -406,17 +459,43 @@ async function handleMessage(message) {
       (item) => item.id === state.productId
     );
 
-    customerStates.delete(senderId);
+    const rawUsername = String(state.username || "").trim();
+    const username = rawUsername.replace(/^@+/, "").trim();
+    const profileResult = await searchRobloxProfile(username);
+    const profileText = profileResult.found
+      ? profileResult.url
+      : `Tidak ditemukan${profileResult.reason ? ` (${profileResult.reason})` : ""}`;
+
+    const awaitingState = {
+      step: "awaitingPayment",
+      productName: product?.name || "-",
+      productPrice: product?.price || 0,
+      username,
+      displayName: command,
+    };
+    awaitingState.timeout = setTimeout(() => {
+      cancelOrder(
+        senderId,
+        "Waktu konfirmasi pembayaran telah habis (5 menit)."
+      ).catch((error) =>
+        console.error(`Gagal membatalkan pesanan ${senderId}:`, error)
+      );
+    }, CONFIRMATION_TIMEOUT_MS);
+    customerStates.set(senderId, awaitingState);
 
     await client.sendMessage(
       senderId,
-      "Konfirmasi pesanan:\n\n" +
-        `Layanan: ${service?.name || "-"}\n` +
-        `Produk: ${product?.name || "-"}\n` +
-        `Harga: ${formatPrice(product?.price)}\n` +
-        `Username: ${state.username}\n` +
-        `Display Name: ${command}\n\n` +
-        "Silakan lakukan pembayaran melalui QRIS."
+      "KONFIRMASI ORDER ROBUX\n\n" +
+        `Display Name : ${command}\n` +
+        `Username Roblox : @${username}\n` +
+        `Profil : ${profileText}\n` +
+        `Produk : ${product?.name || "-"}\n` +
+        `Harga : ${formatPrice(product?.price)}\n\n` +
+        "1 — Silakan lakukan pembayaran melalui QRIS.\n" +
+        "2 — Batalkan orderan\n\n" +
+        "Ketik angka 2 untuk batalkan pesanan.\n" +
+        "Lakukan pembayaran dan upload bukti gambar untuk konfirmasi pesanan.\n" +
+        "Batas waktu konfirmasi hanya 5 menit."
     );
 
     if (fs.existsSync(qrisImagePath)) {
@@ -436,44 +515,15 @@ async function handleMessage(message) {
   }
 
   if (normalizedCommand === "/batal") {
+    clearOrderTimer(customerStates.get(senderId));
     customerStates.delete(senderId);
-    await message.reply("Pesanan dibatalkan.");
+    await message.reply(
+      "Pesanan dibatalkan.\nSilakan mulai lagi dengan ketik /menu."
+    );
   }
 }
 
 client.on("message", handleMessage);
-client.on("message_create", (message) => {
-  if (!message.fromMe || !message.body) {
-    return;
-  }
-
-  const text = message.body.trim();
-  const state = customerStates.get(connectedOwnerId);
-  const botResponsePrefixes = [
-    "Menu Pembelian",
-    "Daftar Layanan",
-    "Layanan Tersedia",
-    "Informasi Layanan",
-    "Produk dipilih:",
-    "Masukkan username:",
-    "Masukkan display name:",
-    "Konfirmasi pesanan:",
-  ];
-  const isBotResponse = botResponsePrefixes.some((prefix) => text.startsWith(prefix));
-
-  if (!isBotResponse && (text.startsWith("/") || /^\d+$/.test(text) || state)) {
-    handleMessage(message).catch((error) => {
-      console.error("Gagal memproses pesan admin keluar:", error);
-    });
-  }
-});
-client.on("message_create", (message) => {
-  if (message.fromMe && message.body && message.body.trim().startsWith("/")) {
-    handleMessage(message).catch((error) => {
-      console.error("Gagal memproses perintah chat admin:", error);
-    });
-  }
-});
 client.on("auth_failure", (error) => {
   console.error("Autentikasi WhatsApp gagal:", error);
 });
