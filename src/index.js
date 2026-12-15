@@ -103,6 +103,30 @@ function clearOrderTimer(state) {
   }
 }
 
+async function deleteQrisMessage(state) {
+  const qrisMessage = state?.qrisMessage;
+  if (!qrisMessage) {
+    return;
+  }
+  state.qrisMessage = null;
+  try {
+    await qrisMessage.delete(true);
+    console.log(
+      `[qris] Gambar QRIS dihapus (${qrisMessage.id?._serialized || "-"})`
+    );
+  } catch (error) {
+    console.warn("[qris] Gagal menghapus gambar QRIS:", error.message);
+  }
+}
+
+async function clearOrderState(chatId) {
+  const state = customerStates.get(chatId);
+  clearOrderTimer(state);
+  customerStates.delete(chatId);
+  await deleteQrisMessage(state);
+  return state;
+}
+
 async function sendChatMessage(chatId, content, options = {}) {
   try {
     return await client.sendMessage(chatId, content, options);
@@ -118,9 +142,7 @@ async function sendChatMessage(chatId, content, options = {}) {
 }
 
 async function cancelOrder(chatId, reason) {
-  const state = customerStates.get(chatId);
-  clearOrderTimer(state);
-  customerStates.delete(chatId);
+  await clearOrderState(chatId);
   await sendChatMessage(
     chatId,
     `${reason}\n\nPesanan dibatalkan.\nSilakan mulai lagi dengan ketik /menu.`
@@ -130,6 +152,7 @@ async function cancelOrder(chatId, reason) {
 async function confirmPayment(chatId, state) {
   clearOrderTimer(state);
   customerStates.delete(chatId);
+  await deleteQrisMessage(state);
   await sendChatMessage(
     chatId,
     "Pembayaran berhasil dikonfirmasi.\n\n" +
@@ -174,8 +197,7 @@ async function sendProfileConfirmation({
 }
 
 async function abortOrderToMenu(message, senderId, username) {
-  clearOrderTimer(customerStates.get(senderId));
-  customerStates.delete(senderId);
+  await clearOrderState(senderId);
   await sendChatMessage(
     senderId,
     `Mohon maaf, akun Roblox dengan username *@${username}* tidak ditemukan atau tidak cocok.\n` +
@@ -241,9 +263,16 @@ async function sendOrderConfirmationAndQris({
       qrisBuffer.toString("base64"),
       "qris-dinamis.png"
     );
-    await sendChatMessage(senderId, media, {
+    const qrisMessage = await sendChatMessage(senderId, media, {
       caption: `QRIS Pembayaran (${formatPrice(product?.price)})`,
     });
+    if (qrisMessage) {
+      if (customerStates.get(senderId) === awaitingState) {
+        awaitingState.qrisMessage = qrisMessage;
+      } else {
+        await deleteQrisMessage({ qrisMessage });
+      }
+    }
     console.log(`[order] QRIS dinamis dikirim ke ${senderId}`);
   } catch (error) {
     console.error("Gagal membuat atau mengirim QRIS dinamis:", error);
@@ -266,8 +295,7 @@ function getChatId(message) {
 async function showMainMenu(message) {
   const data = catalogStore.readData();
   const chatId = getChatId(message);
-  clearOrderTimer(customerStates.get(chatId));
-  customerStates.delete(chatId);
+  await clearOrderState(chatId);
 
   if (!data.menuItems.length) {
     await message.reply("Belum ada menu.");
@@ -460,6 +488,15 @@ async function handleMessage(message) {
 
   if (state?.step === "awaitingPayment") {
     if (message.fromMe) {
+      return;
+    }
+    if (
+      normalizedCommand === "/menu" ||
+      normalizedCommand === "menu" ||
+      normalizedCommand === "00" ||
+      normalizedCommand === "[00]"
+    ) {
+      await showMainMenu(message);
       return;
     }
     if (normalizedCommand === "2" || normalizedCommand === "/batal") {
@@ -723,8 +760,7 @@ async function handleMessage(message) {
   }
 
   if (normalizedCommand === "/batal") {
-    clearOrderTimer(customerStates.get(senderId));
-    customerStates.delete(senderId);
+    await clearOrderState(senderId);
     await message.reply(
       "Pesanan dibatalkan.\nSilakan mulai lagi dengan ketik /menu."
     );
