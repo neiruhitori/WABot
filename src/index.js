@@ -453,6 +453,11 @@ async function handleMessage(message) {
   const state = customerStates.get(senderId);
   console.log(`State pelanggan ${senderId}: ${state?.step || "tidak ada"}`);
 
+  if (state?.step === "checkingProfile") {
+    // Abaikan pesan masuk selama sistem masih memproses akun di Chromium.
+    return;
+  }
+
   if (state?.step === "awaitingPayment") {
     if (message.fromMe) {
       return;
@@ -569,6 +574,20 @@ async function handleMessage(message) {
       return;
     }
 
+    customerStates.set(senderId, {
+      ...state,
+      step: "checkingProfile",
+      username,
+    });
+
+    await sendChatMessage(
+      senderId,
+      "Sistem sedang memproses data akun yang Anda inputkan, mohon tunggu sebentar.\n" +
+        "Jangan membalas pesan atau spam chat terlebih dahulu sampai kami mengonfirmasi data akun Anda."
+    ).catch((error) => {
+      console.warn(`[username] Gagal mengirim pesan proses ke ${senderId}:`, error.message);
+    });
+
     console.log(`[username] Mengecek profil Roblox @${username} untuk ${senderId}...`);
     const profileResult = await searchRobloxProfile(username, {
       maxAttempts: MAX_PROFILE_REJECTIONS,
@@ -586,6 +605,7 @@ async function handleMessage(message) {
         });
       } catch (error) {
         console.error(`[username] Gagal mengirim konfirmasi akun ke ${senderId}:`, error);
+        customerStates.set(senderId, { ...state, step: "username" });
         await message.reply("Gagal mengirim konfirmasi akun. Silakan masukkan ulang username.");
       }
       return;
@@ -595,6 +615,7 @@ async function handleMessage(message) {
       await abortOrderToMenu(message, senderId, username);
     } catch (error) {
       console.error(`[username] Gagal membatalkan ke menu untuk ${senderId}:`, error);
+      customerStates.delete(senderId);
       await message.reply("Mohon maaf, akun tidak ditemukan. Silakan ketik /menu untuk mengulang.");
     }
     return;
@@ -648,6 +669,11 @@ async function handleMessage(message) {
         return;
       }
 
+      customerStates.set(senderId, {
+        ...state,
+        step: "checkingProfile",
+      });
+
       console.log(
         `[confirmProfile] Penolakan ke-${nextRejectionCount} untuk @${state.username} (excludeIds: ${rejectedIds.join(", ") || "-"})`
       );
@@ -668,6 +694,7 @@ async function handleMessage(message) {
           });
         } catch (error) {
           console.error(`[confirmProfile] Gagal mengirim konfirmasi ulang ke ${senderId}:`, error);
+          customerStates.set(senderId, state);
           await message.reply("Gagal mengirim konfirmasi akun. Silakan balas N kembali.");
         }
         return;
@@ -677,6 +704,7 @@ async function handleMessage(message) {
         await abortOrderToMenu(message, senderId, state.username);
       } catch (error) {
         console.error(`[confirmProfile] Gagal membatalkan ke menu untuk ${senderId}:`, error);
+        customerStates.delete(senderId);
         await message.reply("Mohon maaf, akun tidak ditemukan. Silakan ketik /menu untuk mengulang.");
       }
       return;
