@@ -18,6 +18,9 @@ const qrisImagePath = path.join(__dirname, "..", "qris.jpeg");
 const customerStates = new Map();
 const processedMessageIds = new Set();
 const CONFIRMATION_TIMEOUT_MS = 5 * 60 * 1000;
+const NAVIGATION_FOOTER =
+  "[0] Kembali ke halaman sebelumnya\n" +
+  "[00] Kembali ke menu awal";
 
 const normalizedAdminIds = new Set(
   adminNumbers.phones.map((number) => {
@@ -167,9 +170,7 @@ async function showServices(message, menuId) {
   if (!services.length) {
     await client.sendMessage(
       chatId,
-      "Belum ada layanan pada menu ini.\n\n" +
-        "0. Kembali ke halaman sebelumnya\n" +
-        "00. Kembali ke menu awal"
+      `Belum ada layanan pada menu ini.\n\n${NAVIGATION_FOOTER}`
     );
     customerStates.set(chatId, { step: "service", menuId });
     return;
@@ -205,9 +206,7 @@ async function showServices(message, menuId) {
 
   await client.sendMessage(
     chatId,
-    sections.join("\n\n") +
-      "\n\n0. Kembali ke halaman sebelumnya\n" +
-      "00. Kembali ke menu awal"
+    `${sections.join("\n\n")}\n\n${NAVIGATION_FOOTER}`
   );
 
   customerStates.set(chatId, {
@@ -235,9 +234,7 @@ async function showProducts(message, serviceId) {
   if (!products.length) {
     await client.sendMessage(
       chatId,
-      `${service.name}\n\nBelum ada produk pada layanan ini.\n\n` +
-        "0. Kembali ke halaman sebelumnya\n" +
-        "00. Kembali ke menu awal"
+      `${service.name}\n\nBelum ada produk pada layanan ini.\n\n${NAVIGATION_FOOTER}`
     );
     customerStates.set(chatId, {
       step: "service",
@@ -256,8 +253,7 @@ async function showProducts(message, serviceId) {
             `${product.id}. ${product.name} - ${formatPrice(product.price)}`
         )
         .join("\n") +
-      "\n\n0. Kembali ke halaman sebelumnya\n" +
-      "00. Kembali ke menu awal"
+      `\n\n${NAVIGATION_FOOTER}`
   );
 
   customerStates.set(chatId, {
@@ -357,12 +353,12 @@ async function handleMessage(message) {
     return;
   }
 
-  if (normalizedCommand === "00") {
+  if (normalizedCommand === "00" || normalizedCommand === "[00]") {
     await showMainMenu(message);
     return;
   }
 
-  if (normalizedCommand === "0" && state) {
+  if ((normalizedCommand === "0" || normalizedCommand === "[0]") && state) {
     if (state.step === "product") {
       await showServices(message, state.menuId);
       return;
@@ -400,9 +396,7 @@ async function handleMessage(message) {
 
     if (!service) {
       await message.reply(
-        "Nomor layanan tersebut tidak tersedia.\n\n" +
-          "0. Kembali ke halaman sebelumnya\n" +
-          "00. Kembali ke menu awal"
+        `Nomor layanan tersebut tidak tersedia.\n\n${NAVIGATION_FOOTER}`
       );
       return;
     }
