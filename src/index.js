@@ -1,4 +1,4 @@
-const fs = require("fs");
+// const fs = require("fs");
 const path = require("path");
 const {
   Client,
@@ -12,9 +12,11 @@ const catalogStore = require("./catalogStore");
 const adminNumbers = require("./admins");
 const { handleAdminCommand } = require("./admin");
 const { searchRobloxProfile } = require("./robloxProfile");
+const { generateDynamicQrisBuffer } = require("./qris");
 
 const qrImagePath = path.join(__dirname, "..", "whatsapp-qr.png");
-const qrisImagePath = path.join(__dirname, "..", "qris.jpeg");
+// Metode lama (QRIS statis dari file qris.jpeg):
+// const qrisImagePath = path.join(__dirname, "..", "qris.jpeg");
 const customerStates = new Map();
 const processedMessageIds = new Set();
 const CONFIRMATION_TIMEOUT_MS = 5 * 60 * 1000;
@@ -97,6 +99,20 @@ function formatPrice(price) {
 function clearOrderTimer(state) {
   if (state?.timeout) {
     clearTimeout(state.timeout);
+  }
+}
+
+async function sendChatMessage(chatId, content, options = {}) {
+  try {
+    return await client.sendMessage(chatId, content, options);
+  } catch (error) {
+    console.warn(
+      `sendMessage gagal ke ${chatId} (${error.message}), mencoba ulang tanpa sendSeen...`
+    );
+    return await client.sendMessage(chatId, content, {
+      ...options,
+      sendSeen: false,
+    });
   }
 }
 
@@ -446,19 +462,40 @@ async function handleMessage(message) {
 
   if (state?.step === "displayName") {
     const data = catalogStore.readData();
-    const service = data.services.find(
-      (item) => item.id === state.serviceId
-    );
     const product = data.products.find(
       (item) => item.id === state.productId
     );
 
     const rawUsername = String(state.username || "").trim();
     const username = rawUsername.replace(/^@+/, "").trim();
+    console.log(`[displayName] Mengecek profil Roblox @${username} untuk ${senderId}...`);
     const profileResult = await searchRobloxProfile(username);
+    console.log(`[displayName] Hasil profil Roblox @${username}:`, profileResult);
     const profileText = profileResult.found
       ? profileResult.url
       : `Tidak ditemukan${profileResult.reason ? ` (${profileResult.reason})` : ""}`;
+
+    const confirmationText =
+      "KONFIRMASI ORDER ROBUX\n\n" +
+      `Display Name : ${command}\n` +
+      `Username Roblox : @${username}\n` +
+      `Profil : ${profileText}\n` +
+      `Produk : ${product?.name || "-"}\n` +
+      `Harga : ${formatPrice(product?.price)}\n\n` +
+      "1 — Silakan lakukan pembayaran melalui QRIS.\n" +
+      "2 — Batalkan orderan\n\n" +
+      "Ketik angka 2 untuk batalkan pesanan.\n" +
+      "Lakukan pembayaran dan upload bukti gambar untuk konfirmasi pesanan.\n" +
+      "Batas waktu konfirmasi hanya 5 menit.";
+
+    try {
+      await sendChatMessage(senderId, confirmationText);
+      console.log(`[displayName] Teks konfirmasi dikirim ke ${senderId}`);
+    } catch (error) {
+      console.error(`[displayName] Gagal mengirim konfirmasi ke ${senderId}:`, error);
+      await message.reply("Gagal mengirim konfirmasi pesanan. Silakan coba ketik ulang display name.");
+      return;
+    }
 
     const awaitingState = {
       step: "awaitingPayment",
@@ -477,28 +514,30 @@ async function handleMessage(message) {
     }, CONFIRMATION_TIMEOUT_MS);
     customerStates.set(senderId, awaitingState);
 
-    await client.sendMessage(
-      senderId,
-      "KONFIRMASI ORDER ROBUX\n\n" +
-        `Display Name : ${command}\n` +
-        `Username Roblox : @${username}\n` +
-        `Profil : ${profileText}\n` +
-        `Produk : ${product?.name || "-"}\n` +
-        `Harga : ${formatPrice(product?.price)}\n\n` +
-        "1 — Silakan lakukan pembayaran melalui QRIS.\n" +
-        "2 — Batalkan orderan\n\n" +
-        "Ketik angka 2 untuk batalkan pesanan.\n" +
-        "Lakukan pembayaran dan upload bukti gambar untuk konfirmasi pesanan.\n" +
-        "Batas waktu konfirmasi hanya 5 menit."
-    );
+    // Metode lama (QRIS statis dari qris.jpeg) dinonaktifkan sementara untuk uji QRIS dinamis:
+    // if (fs.existsSync(qrisImagePath)) {
+    //   const media = MessageMedia.fromFilePath(qrisImagePath);
+    //   await client.sendMessage(senderId, media, {
+    //     caption: "QRIS Pembayaran",
+    //   });
+    // } else {
+    //   await message.reply("Gambar qris.jpeg belum tersedia.");
+    // }
 
-    if (fs.existsSync(qrisImagePath)) {
-      const media = MessageMedia.fromFilePath(qrisImagePath);
-      await client.sendMessage(senderId, media, {
-        caption: "QRIS Pembayaran",
+    try {
+      const qrisBuffer = await generateDynamicQrisBuffer(product?.price);
+      const media = new MessageMedia(
+        "image/png",
+        qrisBuffer.toString("base64"),
+        "qris-dinamis.png"
+      );
+      await sendChatMessage(senderId, media, {
+        caption: `QRIS Pembayaran (${formatPrice(product?.price)})`,
       });
-    } else {
-      await message.reply("Gambar qris.jpeg belum tersedia.");
+      console.log(`[displayName] QRIS dinamis dikirim ke ${senderId}`);
+    } catch (error) {
+      console.error("Gagal membuat atau mengirim QRIS dinamis:", error);
+      await sendChatMessage(senderId, "Gagal membuat QRIS pembayaran otomatis.").catch(() => null);
     }
     return;
   }
@@ -517,7 +556,11 @@ async function handleMessage(message) {
   }
 }
 
-client.on("message", handleMessage);
+client.on("message", (message) => {
+  handleMessage(message).catch((error) => {
+    console.error("Gagal memproses pesan masuk:", error);
+  });
+});
 client.on("auth_failure", (error) => {
   console.error("Autentikasi WhatsApp gagal:", error);
 });
