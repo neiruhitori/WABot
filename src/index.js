@@ -471,7 +471,8 @@ async function handleMessage(message) {
     const handled = await handleAdminCommand(
       message,
       normalizedCommand,
-      catalogStore
+      catalogStore,
+      (media, caption) => sendChatMessage(senderId, media, { caption })
     );
     if (handled) {
       return;
