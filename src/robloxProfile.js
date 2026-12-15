@@ -44,7 +44,16 @@ async function getBrowser() {
   return browserPromise;
 }
 
-async function searchRobloxProfile(username) {
+async function searchRobloxProfile(username, options = {}) {
+  const excludedIds = new Set(
+    [
+      ...(Array.isArray(options.excludeIds) ? options.excludeIds : []),
+      ...(options.excludeId ? [options.excludeId] : []),
+    ]
+      .filter(Boolean)
+      .map((id) => String(id))
+  );
+  const maxAttempts = Math.max(1, Number(options.maxAttempts) || 3);
   const normalizedUsername = String(username || "")
     .trim()
     .replace(/^@+/, "")
@@ -80,97 +89,154 @@ async function searchRobloxProfile(username) {
     const searchUrl =
       "https://www.roblox.com/search/users?keyword=" +
       encodeURIComponent(normalizedUsername);
-    await page.goto(searchUrl, {
-      waitUntil: "domcontentloaded",
-      timeout: 30000,
-    }).catch(() => null);
-    await delay(2500);
+    const excludedList = Array.from(excludedIds);
 
-    const result = await page.evaluate(async (keyword) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
-      try {
-        const response = await fetch(
-          `https://users.roblox.com/v1/users/search?keyword=${encodeURIComponent(keyword)}&limit=100`,
-          { signal: controller.signal }
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      await page.goto(searchUrl, {
+        waitUntil: "domcontentloaded",
+        timeout: 30000,
+      }).catch(() => null);
+      await delay(attempt === 1 ? 2500 : 1500);
+
+      const result = await page.evaluate(async (keyword, excluded) => {
+        const excludedSet = new Set(excluded || []);
+        const fetchJson = async (url, fetchOptions = {}) => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 10000);
+          try {
+            const response = await fetch(url, {
+              ...fetchOptions,
+              signal: controller.signal,
+            });
+            if (!response.ok) {
+              return null;
+            }
+            return await response.json();
+          } catch (error) {
+            return null;
+          } finally {
+            clearTimeout(timer);
+          }
+        };
+
+        const exactLookup = await fetchJson("https://users.roblox.com/v1/usernames/users", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            usernames: [keyword],
+            excludeBannedUsers: false,
+          }),
+        });
+
+        const exactFromLookup = (exactLookup?.data || []).find(
+          (user) =>
+            String(user.name || "").toLowerCase() === keyword.toLowerCase() &&
+            !excludedSet.has(String(user.id))
         );
-        if (!response.ok) {
-          return { found: false };
+        if (exactFromLookup) {
+          return {
+            found: true,
+            id: String(exactFromLookup.id),
+            username: String(exactFromLookup.name),
+            displayName: String(exactFromLookup.displayName || ""),
+            url: `https://www.roblox.com/users/${exactFromLookup.id}/profile`,
+          };
         }
 
-        const data = await response.json();
-        const exact = (data.data || []).find(
+        const searchData = await fetchJson(
+          `https://users.roblox.com/v1/users/search?keyword=${encodeURIComponent(keyword)}&limit=100`
+        );
+        const exactFromSearch = (searchData?.data || []).find(
           (user) =>
-            String(user.name || "").toLowerCase() === keyword.toLowerCase()
+            String(user.name || "").toLowerCase() === keyword.toLowerCase() &&
+            !excludedSet.has(String(user.id))
         );
 
-        if (!exact) {
+        if (!exactFromSearch) {
           return { found: false };
         }
 
         return {
           found: true,
-          id: String(exact.id),
-          username: String(exact.name),
-          url: `https://www.roblox.com/users/${exact.id}/profile`,
+          id: String(exactFromSearch.id),
+          username: String(exactFromSearch.name),
+          displayName: String(exactFromSearch.displayName || ""),
+          url: `https://www.roblox.com/users/${exactFromSearch.id}/profile`,
         };
-      } catch (error) {
-        return { found: false };
-      } finally {
-        clearTimeout(timer);
+      }, normalizedUsername, excludedList);
+
+      if (!result?.found) {
+        console.log(`[Roblox] Percobaan ${attempt}/${maxAttempts}: username tidak ditemukan.`);
+        continue;
       }
-    }, normalizedUsername);
 
-    if (!result?.found) {
-      return { found: false, reason: "Username tidak ditemukan" };
-    }
+      await page.goto(result.url, {
+        waitUntil: "domcontentloaded",
+        timeout: 30000,
+      }).catch(() => null);
+      await delay(1500);
 
-    await page.goto(result.url, {
-      waitUntil: "domcontentloaded",
-      timeout: 30000,
-    }).catch(() => null);
-    await delay(1500);
+      const finalUrl = page.url();
+      const profileMatch = finalUrl.match(/\/users\/(\d+)\/profile/i);
+      if (!profileMatch || profileMatch[1] !== result.id) {
+        console.log(`[Roblox] Percobaan ${attempt}/${maxAttempts}: URL profil tidak sesuai.`);
+        continue;
+      }
 
-    const finalUrl = page.url();
-    const profileMatch = finalUrl.match(/\/users\/(\d+)\/profile/i);
-    if (!profileMatch || profileMatch[1] !== result.id) {
-      return {
-        found: false,
-        reason: "Profil hasil pencarian tidak sesuai username",
-      };
-    }
-
-    const verified = await page.evaluate(async (expectedUsername, expectedId) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
-      try {
-        const response = await fetch(
-          `https://users.roblox.com/v1/users/${encodeURIComponent(expectedId)}`,
-          { signal: controller.signal }
-        );
-        if (!response.ok) {
-          return false;
+      const profileVerification = await page.evaluate(async (expectedUsername, expectedId) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+          const response = await fetch(
+            `https://users.roblox.com/v1/users/${encodeURIComponent(expectedId)}`,
+            { signal: controller.signal }
+          );
+          if (!response.ok) {
+            return { matched: false };
+          }
+          const data = await response.json();
+          const matched = String(data.name || "").toLowerCase() === expectedUsername.toLowerCase();
+          const domDisplayName =
+            document.querySelector('[data-testid="profile-header-title"], .profile-name, h1')
+              ?.textContent?.trim() || "";
+          return {
+            matched,
+            username: String(data.name || expectedUsername),
+            displayName: String(data.displayName || domDisplayName || ""),
+          };
+        } catch (error) {
+          return { matched: false };
+        } finally {
+          clearTimeout(timer);
         }
-        const data = await response.json();
-        return String(data.name || "").toLowerCase() === expectedUsername.toLowerCase();
-      } catch (error) {
-        return false;
-      } finally {
-        clearTimeout(timer);
-      }
-    }, normalizedUsername, result.id);
+      }, normalizedUsername, result.id);
 
-    if (!verified) {
+      if (!profileVerification?.matched) {
+        console.log(`[Roblox] Percobaan ${attempt}/${maxAttempts}: nama profil tidak cocok.`);
+        continue;
+      }
+
+      const finalDisplayName =
+        profileVerification.displayName ||
+        result.displayName ||
+        profileVerification.username ||
+        normalizedUsername;
+
+      console.log(
+        `[Roblox] Profil ditemukan (percobaan ${attempt}/${maxAttempts}): ${result.url} | Display Name: ${finalDisplayName}`
+      );
       return {
-        found: false,
-        reason: "Nama pengguna pada profil tidak cocok",
+        found: true,
+        id: result.id,
+        username: profileVerification.username || result.username || normalizedUsername,
+        displayName: finalDisplayName,
+        url: `https://www.roblox.com/users/${result.id}/profile`,
       };
     }
 
-    console.log(`[Roblox] Profil ditemukan: ${result.url}`);
     return {
-      found: true,
-      url: `https://www.roblox.com/users/${result.id}/profile`,
+      found: false,
+      reason: "Akun yang cocok tidak ditemukan",
     };
   } catch (error) {
     return {

@@ -20,6 +20,7 @@ const qrImagePath = path.join(__dirname, "..", "whatsapp-qr.png");
 const customerStates = new Map();
 const processedMessageIds = new Set();
 const CONFIRMATION_TIMEOUT_MS = 5 * 60 * 1000;
+const MAX_PROFILE_REJECTIONS = 3;
 const NAVIGATION_FOOTER =
   "[0] Kembali ke halaman sebelumnya\n" +
   "[00] Kembali ke menu awal";
@@ -120,7 +121,7 @@ async function cancelOrder(chatId, reason) {
   const state = customerStates.get(chatId);
   clearOrderTimer(state);
   customerStates.delete(chatId);
-  await client.sendMessage(
+  await sendChatMessage(
     chatId,
     `${reason}\n\nPesanan dibatalkan.\nSilakan mulai lagi dengan ketik /menu.`
   );
@@ -129,7 +130,7 @@ async function cancelOrder(chatId, reason) {
 async function confirmPayment(chatId, state) {
   clearOrderTimer(state);
   customerStates.delete(chatId);
-  await client.sendMessage(
+  await sendChatMessage(
     chatId,
     "Pembayaran berhasil dikonfirmasi.\n\n" +
       `Produk: ${state.productName || "-"}\n` +
@@ -137,6 +138,117 @@ async function confirmPayment(chatId, state) {
       "Status: Pembayaran diterima\n\n" +
       "Pesanan sedang diproses. Untuk pesanan baru, ketik /menu."
   );
+}
+
+async function sendProfileConfirmation({
+  senderId,
+  state,
+  profileResult,
+  rejectedIds = [],
+  rejectionCount = 0,
+}) {
+  const detectedUsername = profileResult.username || state.username;
+  const detectedDisplayName = profileResult.displayName || "Tidak ada";
+  const confirmProfileText =
+    "KONFIRMASI AKUN ROBLOX\n\n" +
+    `Username Roblox : @${detectedUsername}\n` +
+    `Display Name : ${detectedDisplayName}\n` +
+    `Profil : ${profileResult.url}\n\n` +
+    "Apakah benar akun Anda ini?\n" +
+    "Balas *Y* jika benar\n" +
+    "Balas *N* jika bukan\n\n" +
+    "2 — Batalkan orderan\n\n" +
+    "Ketik angka 2 untuk batalkan pesanan.";
+
+  await sendChatMessage(senderId, confirmProfileText);
+  customerStates.set(senderId, {
+    ...state,
+    step: "confirmProfile",
+    username: detectedUsername,
+    displayName: detectedDisplayName,
+    profileId: profileResult.id,
+    profileUrl: profileResult.url,
+    rejectedIds,
+    rejectionCount,
+  });
+}
+
+async function abortOrderToMenu(message, senderId, username) {
+  clearOrderTimer(customerStates.get(senderId));
+  customerStates.delete(senderId);
+  await sendChatMessage(
+    senderId,
+    `Mohon maaf, akun Roblox dengan username *@${username}* tidak ditemukan atau tidak cocok.\n` +
+      "Orderan tidak dapat dilanjutkan, silakan mulai kembali dari menu utama."
+  );
+  await showMainMenu(message);
+}
+
+async function sendOrderConfirmationAndQris({
+  senderId,
+  product,
+  username,
+  displayName,
+  profileText,
+}) {
+  const confirmationText =
+    "KONFIRMASI ORDER ROBUX\n\n" +
+    `Display Name : ${displayName || "Tidak ada"}\n` +
+    `Username Roblox : @${username}\n` +
+    `Profil : ${profileText || "Tidak ada"}\n` +
+    `Produk : ${product?.name || "-"}\n` +
+    `Harga : ${formatPrice(product?.price)}\n\n` +
+    "1 — Silakan lakukan pembayaran melalui QRIS.\n" +
+    "2 — Batalkan orderan\n\n" +
+    "Ketik angka 2 untuk batalkan pesanan.\n" +
+    "Lakukan pembayaran dan upload bukti gambar untuk konfirmasi pesanan.\n" +
+    "Batas waktu konfirmasi hanya 5 menit.";
+
+  await sendChatMessage(senderId, confirmationText);
+  console.log(`[order] Teks konfirmasi dikirim ke ${senderId}`);
+
+  const awaitingState = {
+    step: "awaitingPayment",
+    productName: product?.name || "-",
+    productPrice: product?.price || 0,
+    username,
+    displayName: displayName || "Tidak ada",
+  };
+  awaitingState.timeout = setTimeout(() => {
+    cancelOrder(
+      senderId,
+      "Waktu konfirmasi pembayaran telah habis (5 menit)."
+    ).catch((error) =>
+      console.error(`Gagal membatalkan pesanan ${senderId}:`, error)
+    );
+  }, CONFIRMATION_TIMEOUT_MS);
+  customerStates.set(senderId, awaitingState);
+
+  // Metode lama (QRIS statis dari qris.jpeg) dinonaktifkan sementara untuk uji QRIS dinamis:
+  // if (fs.existsSync(qrisImagePath)) {
+  //   const media = MessageMedia.fromFilePath(qrisImagePath);
+  //   await client.sendMessage(senderId, media, {
+  //     caption: "QRIS Pembayaran",
+  //   });
+  // } else {
+  //   await message.reply("Gambar qris.jpeg belum tersedia.");
+  // }
+
+  try {
+    const qrisBuffer = await generateDynamicQrisBuffer(product?.price);
+    const media = new MessageMedia(
+      "image/png",
+      qrisBuffer.toString("base64"),
+      "qris-dinamis.png"
+    );
+    await sendChatMessage(senderId, media, {
+      caption: `QRIS Pembayaran (${formatPrice(product?.price)})`,
+    });
+    console.log(`[order] QRIS dinamis dikirim ke ${senderId}`);
+  } catch (error) {
+    console.error("Gagal membuat atau mengirim QRIS dinamis:", error);
+    await sendChatMessage(senderId, "Gagal membuat QRIS pembayaran otomatis.").catch(() => null);
+  }
 }
 
 function getChatId(message) {
@@ -169,7 +281,7 @@ async function showMainMenu(message) {
 
   customerStates.set(chatId, { step: "menu" });
   try {
-    await client.sendMessage(chatId, text);
+    await sendChatMessage(chatId, text);
     console.log(`Menu dikirim ke ${chatId}`);
   } catch (error) {
     console.error(`Gagal mengirim menu ke ${message.from}:`, error);
@@ -451,94 +563,129 @@ async function handleMessage(message) {
   }
 
   if (state?.step === "username") {
-    customerStates.set(senderId, {
-      ...state,
-      step: "displayName",
-      username: command,
+    const username = command.replace(/^@+/, "").trim();
+    if (!username) {
+      await sendChatMessage(senderId, "Username tidak boleh kosong. Masukkan username:");
+      return;
+    }
+
+    console.log(`[username] Mengecek profil Roblox @${username} untuk ${senderId}...`);
+    const profileResult = await searchRobloxProfile(username, {
+      maxAttempts: MAX_PROFILE_REJECTIONS,
     });
-    await client.sendMessage(senderId, "Masukkan display name:");
+    console.log(`[username] Hasil profil Roblox @${username}:`, profileResult);
+
+    if (profileResult.found) {
+      try {
+        await sendProfileConfirmation({
+          senderId,
+          state: { ...state, username },
+          profileResult,
+          rejectedIds: [],
+          rejectionCount: 0,
+        });
+      } catch (error) {
+        console.error(`[username] Gagal mengirim konfirmasi akun ke ${senderId}:`, error);
+        await message.reply("Gagal mengirim konfirmasi akun. Silakan masukkan ulang username.");
+      }
+      return;
+    }
+
+    try {
+      await abortOrderToMenu(message, senderId, username);
+    } catch (error) {
+      console.error(`[username] Gagal membatalkan ke menu untuk ${senderId}:`, error);
+      await message.reply("Mohon maaf, akun tidak ditemukan. Silakan ketik /menu untuk mengulang.");
+    }
     return;
   }
 
-  if (state?.step === "displayName") {
+  if (state?.step === "confirmProfile") {
+    if (normalizedCommand === "2" || normalizedCommand === "/batal") {
+      await cancelOrder(senderId, "Pesanan dibatalkan melalui pilihan pelanggan.");
+      return;
+    }
+
     const data = catalogStore.readData();
     const product = data.products.find(
       (item) => item.id === state.productId
     );
 
-    const rawUsername = String(state.username || "").trim();
-    const username = rawUsername.replace(/^@+/, "").trim();
-    console.log(`[displayName] Mengecek profil Roblox @${username} untuk ${senderId}...`);
-    const profileResult = await searchRobloxProfile(username);
-    console.log(`[displayName] Hasil profil Roblox @${username}:`, profileResult);
-    const profileText = profileResult.found
-      ? profileResult.url
-      : `Tidak ditemukan${profileResult.reason ? ` (${profileResult.reason})` : ""}`;
-
-    const confirmationText =
-      "KONFIRMASI ORDER ROBUX\n\n" +
-      `Display Name : ${command}\n` +
-      `Username Roblox : @${username}\n` +
-      `Profil : ${profileText}\n` +
-      `Produk : ${product?.name || "-"}\n` +
-      `Harga : ${formatPrice(product?.price)}\n\n` +
-      "1 — Silakan lakukan pembayaran melalui QRIS.\n" +
-      "2 — Batalkan orderan\n\n" +
-      "Ketik angka 2 untuk batalkan pesanan.\n" +
-      "Lakukan pembayaran dan upload bukti gambar untuk konfirmasi pesanan.\n" +
-      "Batas waktu konfirmasi hanya 5 menit.";
-
-    try {
-      await sendChatMessage(senderId, confirmationText);
-      console.log(`[displayName] Teks konfirmasi dikirim ke ${senderId}`);
-    } catch (error) {
-      console.error(`[displayName] Gagal mengirim konfirmasi ke ${senderId}:`, error);
-      await message.reply("Gagal mengirim konfirmasi pesanan. Silakan coba ketik ulang display name.");
+    if (normalizedCommand === "y" || normalizedCommand === "ya") {
+      try {
+        await sendOrderConfirmationAndQris({
+          senderId,
+          product,
+          username: state.username,
+          displayName: state.displayName || "Tidak ada",
+          profileText: state.profileUrl || "Tidak ada",
+        });
+      } catch (error) {
+        console.error(`[confirmProfile] Gagal mengirim konfirmasi pesanan ke ${senderId}:`, error);
+        await message.reply("Gagal mengirim konfirmasi pesanan. Silakan balas Y kembali.");
+      }
       return;
     }
 
-    const awaitingState = {
-      step: "awaitingPayment",
-      productName: product?.name || "-",
-      productPrice: product?.price || 0,
-      username,
-      displayName: command,
-    };
-    awaitingState.timeout = setTimeout(() => {
-      cancelOrder(
-        senderId,
-        "Waktu konfirmasi pembayaran telah habis (5 menit)."
-      ).catch((error) =>
-        console.error(`Gagal membatalkan pesanan ${senderId}:`, error)
+    if (
+      normalizedCommand === "n" ||
+      normalizedCommand === "tidak" ||
+      normalizedCommand === "bukan"
+    ) {
+      const rejectedIds = Array.from(
+        new Set([
+          ...(state.rejectedIds || []),
+          ...(state.profileId ? [String(state.profileId)] : []),
+        ])
       );
-    }, CONFIRMATION_TIMEOUT_MS);
-    customerStates.set(senderId, awaitingState);
+      const nextRejectionCount = (state.rejectionCount || 0) + 1;
 
-    // Metode lama (QRIS statis dari qris.jpeg) dinonaktifkan sementara untuk uji QRIS dinamis:
-    // if (fs.existsSync(qrisImagePath)) {
-    //   const media = MessageMedia.fromFilePath(qrisImagePath);
-    //   await client.sendMessage(senderId, media, {
-    //     caption: "QRIS Pembayaran",
-    //   });
-    // } else {
-    //   await message.reply("Gambar qris.jpeg belum tersedia.");
-    // }
+      if (nextRejectionCount > MAX_PROFILE_REJECTIONS) {
+        console.log(
+          `[confirmProfile] Penolakan @${state.username} melebihi ${MAX_PROFILE_REJECTIONS} kali. Kembali ke menu.`
+        );
+        await abortOrderToMenu(message, senderId, state.username);
+        return;
+      }
 
-    try {
-      const qrisBuffer = await generateDynamicQrisBuffer(product?.price);
-      const media = new MessageMedia(
-        "image/png",
-        qrisBuffer.toString("base64"),
-        "qris-dinamis.png"
+      console.log(
+        `[confirmProfile] Penolakan ke-${nextRejectionCount} untuk @${state.username} (excludeIds: ${rejectedIds.join(", ") || "-"})`
       );
-      await sendChatMessage(senderId, media, {
-        caption: `QRIS Pembayaran (${formatPrice(product?.price)})`,
+      const retryResult = await searchRobloxProfile(state.username, {
+        excludeIds: rejectedIds,
+        maxAttempts: MAX_PROFILE_REJECTIONS,
       });
-      console.log(`[displayName] QRIS dinamis dikirim ke ${senderId}`);
-    } catch (error) {
-      console.error("Gagal membuat atau mengirim QRIS dinamis:", error);
-      await sendChatMessage(senderId, "Gagal membuat QRIS pembayaran otomatis.").catch(() => null);
+      console.log(`[confirmProfile] Hasil cek ulang @${state.username}:`, retryResult);
+
+      if (retryResult.found) {
+        try {
+          await sendProfileConfirmation({
+            senderId,
+            state,
+            profileResult: retryResult,
+            rejectedIds,
+            rejectionCount: nextRejectionCount,
+          });
+        } catch (error) {
+          console.error(`[confirmProfile] Gagal mengirim konfirmasi ulang ke ${senderId}:`, error);
+          await message.reply("Gagal mengirim konfirmasi akun. Silakan balas N kembali.");
+        }
+        return;
+      }
+
+      try {
+        await abortOrderToMenu(message, senderId, state.username);
+      } catch (error) {
+        console.error(`[confirmProfile] Gagal membatalkan ke menu untuk ${senderId}:`, error);
+        await message.reply("Mohon maaf, akun tidak ditemukan. Silakan ketik /menu untuk mengulang.");
+      }
+      return;
     }
+
+    await sendChatMessage(
+      senderId,
+      "Balas *Y* jika akun benar, *N* jika bukan, atau ketik *2* untuk membatalkan pesanan."
+    );
     return;
   }
 
